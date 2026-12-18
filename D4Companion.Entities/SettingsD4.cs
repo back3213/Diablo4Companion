@@ -62,6 +62,7 @@ namespace D4Companion.Entities
         public bool IsUniqueDetectionEnabled { get; set; } = true;
         public bool IsVeyraCaptureEnabled { get; set; } = false;
         public bool IsVeyraOverlayEnabled { get; set; } = false;
+        public string VeyraKeepPreset { get; set; } = string.Empty;
         public int ItemPowerLimit { get; set; } = 800;
         public bool LaunchMinimized { get; set; } = false;
         public int MinimalOcrMatchType { get; set; } = 75;

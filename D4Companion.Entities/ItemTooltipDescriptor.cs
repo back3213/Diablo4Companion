@@ -16,6 +16,7 @@ namespace D4Companion.Entities
         public Rectangle Location { get; set; } = Rectangle.Empty;
         public bool HasTooltipTopSplitter { get; set; } = false;
         public bool IsUniqueItem { get; set; } = false;
+        public string KeepForPreset { get; set; } = string.Empty;
         /// <summary>
         /// List of detected affixes.
         /// </summary>

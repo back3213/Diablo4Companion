@@ -201,6 +201,10 @@ namespace D4Companion.Services
                         {
                             DrawGraphicsAffixes(sender, e, itemPowerLimitCheckOk);
                             DrawGraphicsAspects(sender, e, itemPowerLimitCheckOk);
+                            if (_isVeyra && itemPowerLimitCheckOk && _currentTooltip.KeepForPreset.Length > 0 &&
+                                _currentTooltip.KeepForPreset == _settingsManager.Settings.VeyraKeepPreset &&
+                                _currentTooltip.KeepForPreset != _settingsManager.Settings.SelectedAffixPreset)
+                                DrawKeepBadge(gfx);
                         }
 
                         // Trading
@@ -546,6 +550,37 @@ namespace D4Companion.Services
                     gfx.OutlineFillCircle(_brushes[Colors.Black.ToString()], _brushes[aspectColor.ToString()], left, top, length, 2);
                 }
             }
+        }
+
+        private void DrawKeepBadge(Graphics gfx)
+        {
+            if (_window == null) return;
+            var tip = _currentTooltip;
+            var anchor = tip.ItemAffixLocations.FirstOrDefault()?.Location ?? tip.ItemAspectLocation;
+            if (anchor.IsEmpty) return;
+
+            var label = _settingsManager.Settings.SelectedAffixLanguage == "koKR" ? "보관 추천" : "Keep";
+            float size = Math.Clamp(_window.Height / 72f, 18f, 40f);
+            var font = _fonts["keep"];
+            var text = gfx.MeasureString(font, size, label);
+            var star = gfx.MeasureString(font, size, "★");
+            float gap = size * 0.45f;
+            float width = text.X + star.X + 3 * gap;
+            float height = Math.Max(text.Y, star.Y) + gap;
+            if (_window.Height < height + 2 * gap || _window.Width < width + 2 * gap) return;
+
+            // Keep the badge outside the OCR crop and clear of the regular markers.
+            float left = tip.Location.Left + tip.OffsetX - width - size;
+            if (left < gap) left = tip.Location.Right + tip.OffsetX + size;
+            if (left + width + gap > _window.Width) return;
+            float top = Math.Clamp(tip.Location.Y + anchor.Y + anchor.Height / 2f - height / 2f,
+                gap, _window.Height - height - gap);
+
+            gfx.FillRectangle(_brushes["keepBackground"], left, top, left + width, top + height);
+            gfx.DrawRectangle(_brushes["keepAccent"], left, top, left + width, top + height, 2);
+            gfx.DrawText(font, size, _brushes["keepAccent"], left + gap, top + (height - star.Y) / 2, "★");
+            gfx.DrawText(font, size, _brushes[Colors.White.ToString()], left + gap * 2 + star.X,
+                top + (height - text.Y) / 2, label);
         }
 
         private void DrawGraphicsTrading(object? sender, DrawGraphicsEventArgs e, bool itemPowerLimitCheckOk)
@@ -927,6 +962,8 @@ namespace D4Companion.Services
                 _brushes["borderactive"] = gfx.CreateSolidBrush(20, 220, 80);
                 _brushes["text"] = gfx.CreateSolidBrush(200, 200, 200);
                 _brushes["textdark"] = gfx.CreateSolidBrush(20, 20, 20);
+                _brushes["keepBackground"] = gfx.CreateSolidBrush(31, 16, 46, 245);
+                _brushes["keepAccent"] = gfx.CreateSolidBrush(200, 139, 255);
 
                 _images["diablo"] = gfx.CreateImage("./Images/Menu/icon_diablo.png");
 
@@ -935,6 +972,7 @@ namespace D4Companion.Services
                 //_fonts["arial"] = gfx.CreateFont("Arial", 12);
                 //_fonts["consolas"] = gfx.CreateFont("Consolas", 14);
                 _fonts["consolasBold"] = gfx.CreateFont("Consolas", fontSize, true);
+                _fonts["keep"] = gfx.CreateFont("Malgun Gothic", fontSize, true);
             }
             catch (Exception exception)
             {

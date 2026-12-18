@@ -491,6 +491,12 @@ namespace D4Companion.Services
                 {
                     SetMultiBuildMode();
                 }
+                else if (isVeyra && !string.IsNullOrEmpty(_settingsManager.Settings.VeyraKeepPreset) &&
+                         (_currentTooltip.IsUniqueItem || _currentTooltip.OcrResultAffixes.Count >= 3))
+                {
+                    _currentTooltip.KeepForPreset = VeyraKeepRecommendation.Evaluate(
+                        _currentTooltip, _settingsManager.Settings, _affixManager.AffixPresets);
+                }
 
                 watch.Stop();
                 var elapsedMs = watch.ElapsedMilliseconds;

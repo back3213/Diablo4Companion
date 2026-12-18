@@ -137,6 +137,7 @@ namespace D4Companion.ViewModels
                 _settingsManager.Settings.IsVeyraCaptureEnabled = value;
                 OnPropertyChanged(nameof(IsVeyraCaptureEnabled));
                 _settingsManager.SaveSettings();
+                WeakReferenceMessenger.Default.Send(new VeyraCaptureChangedMessage());
             }
         }
 

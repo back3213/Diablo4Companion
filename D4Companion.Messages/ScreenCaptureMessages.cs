@@ -4,6 +4,8 @@ using Windows.Win32.Foundation;
 
 namespace D4Companion.Messages
 {
+    public sealed class VeyraCaptureChangedMessage { }
+
     public class MouseUpdatedMessage(MouseUpdatedMessageParams mouseUpdatedMessageParams) : ValueChangedMessage<MouseUpdatedMessageParams>(mouseUpdatedMessageParams)
     {
 

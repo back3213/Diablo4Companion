@@ -24,6 +24,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\D4Companion\D4Companion.csproj" />
+    <None Include="..\downloads\affixpresets\Maxroll-S16-Minions\Maxroll-S16-Minions-Endgame-koKR.json"
+          Link="Data\MinionsEndgame.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

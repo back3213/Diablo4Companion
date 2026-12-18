@@ -13,6 +13,7 @@ using D4Companion.Views.Dialogs;
 using MahApps.Metro.Controls.Dialogs;
 using Microsoft.Extensions.Logging;
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Windows;
@@ -81,6 +82,8 @@ namespace D4Companion.ViewModels
             // Init messages
             WeakReferenceMessenger.Default.Register<AffixPresetAddedMessage>(this, HandleAffixPresetAddedMessage);
             WeakReferenceMessenger.Default.Register<AffixPresetRemovedMessage>(this, HandleAffixPresetRemovedMessage);
+            WeakReferenceMessenger.Default.Register<AffixViewModel, VeyraCaptureChangedMessage>(this,
+                static (vm, _) => vm.OnPropertyChanged(nameof(IsVeyraCaptureEnabled)));
             WeakReferenceMessenger.Default.Register<ApplicationLoadedMessage>(this, HandleApplicationLoadedMessage);
             WeakReferenceMessenger.Default.Register<SelectedAffixesChangedMessage>(this, HandleSelectedAffixesChangedMessage);
             WeakReferenceMessenger.Default.Register<SelectedAspectsChangedMessage>(this, HandleSelectedAspectsChangedMessage);
@@ -169,6 +172,27 @@ namespace D4Companion.ViewModels
         public ObservableCollection<AffixInfoBase> Affixes { get => _affixes; set => _affixes = value; }
         public ObservableCollection<AffixLanguage> AffixLanguages { get => _affixLanguages; set => _affixLanguages = value; }
         public ObservableCollection<AffixPreset> AffixPresets { get => _affixPresets; set => _affixPresets = value; }
+        public bool IsVeyraCaptureEnabled => _settingsManager.Settings.IsVeyraCaptureEnabled;
+        public string KeepLabel => _settingsManager.Settings.SelectedAffixLanguage == "koKR" ? "★ 보관 추천" : "★ Keep for";
+        public string KeepHelp => _settingsManager.Settings.SelectedAffixLanguage == "koKR"
+            ? "선택한 프리셋의 고유 장비 또는 같은 부위의 추천 옵션 3개 이상에 별을 표시합니다. 현재 색상 점은 유지됩니다."
+            : "Add a star for a target unique or three matching stats on the same slot. Current markers stay unchanged.";
+        public IEnumerable<KeyValuePair<string, string>> KeepOptions =>
+            AffixPresets.Select(p => new KeyValuePair<string, string>(p.Name, p.Name))
+                .Prepend(new KeyValuePair<string, string>(string.Empty,
+                    _settingsManager.Settings.SelectedAffixLanguage == "koKR" ? "끄기" : "Off")).ToArray();
+        public string VeyraKeepPreset
+        {
+            get => _settingsManager.Settings.VeyraKeepPreset;
+            set
+            {
+                // Transient nulls during an ItemsSource refresh are not an explicit Off selection.
+                if (value == null || value == VeyraKeepPreset) return;
+                _settingsManager.Settings.VeyraKeepPreset = value;
+                _settingsManager.SaveSettings();
+                OnPropertyChanged(nameof(VeyraKeepPreset));
+            }
+        }
         public ObservableCollection<AspectInfoBase> Aspects { get => _aspects; set => _aspects = value; }
         public ObservableCollection<BuildImportWebsite> BuildImportWebsites { get => _buildImportWebsites; set => _buildImportWebsites = value; }
         public ObservableCollection<ItemAffix> SelectedAffixes { get => _selectedAffixes; set => _selectedAffixes = value; }
@@ -328,6 +352,10 @@ namespace D4Companion.ViewModels
                 if (value != null)
                 {
                     _settingsManager.Settings.SelectedAffixLanguage = value.Id;
+                    OnPropertyChanged(nameof(KeepLabel));
+                    OnPropertyChanged(nameof(KeepHelp));
+                    OnPropertyChanged(nameof(KeepOptions));
+                    OnPropertyChanged(nameof(VeyraKeepPreset));
                     _settingsManager.SaveSettings();
 
                     WeakReferenceMessenger.Default.Send(new AffixLanguageChangedMessage());
@@ -1693,6 +1721,9 @@ namespace D4Companion.ViewModels
             {
                 AffixPresets.Clear();
                 AffixPresets.AddRange(_affixManager.AffixPresets);
+                if (!AffixPresets.Any(p => p.Name == VeyraKeepPreset)) VeyraKeepPreset = string.Empty;
+                OnPropertyChanged(nameof(KeepOptions));
+                OnPropertyChanged(nameof(VeyraKeepPreset));
                 if (AffixPresets.Any())
                 {
                     // Load settings
@@ -1835,6 +1866,7 @@ namespace D4Companion.ViewModels
             if (!dataContext.IsCanceled)
             {
                 _affixManager.RenamePreset(SelectedAffixPreset.Name, presetName.String);
+                if (VeyraKeepPreset == oldName) VeyraKeepPreset = newName;
                 UpdateAffixPresets();
             }
         }

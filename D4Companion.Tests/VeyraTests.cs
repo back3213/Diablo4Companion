@@ -128,6 +128,76 @@ namespace D4Companion.Tests
             Check("재사용 대기시간 감소 4.5% [4.0 - 5.0]%", "재사용 대기시간 감소", 4.5);
         }
 
+        private static AffixPreset ReadKeepTarget() =>
+            JsonSerializer.Deserialize<AffixPreset>(File.ReadAllText("Data/MinionsEndgame.json"))!;
+
+        private static SettingsD4 KeepSettings(AffixPreset target) => new()
+        {
+            SelectedAffixPreset = "S16 초반 - 소환 강령 (Maxroll)",
+            VeyraKeepPreset = target.Name,
+            IsVeyraCaptureEnabled = true,
+            IsUniqueDetectionEnabled = true
+        };
+
+        [TestCase("gloves", "Gloves_Unique_Necro_102")]
+        [TestCase("helm", "Helm_Unique_Necro_101")]
+        [TestCase("pants", "Pants_Unique_Necro_100")]
+        [TestCase("weapon", "2HScythe_Unique_Necro_100")]
+        public void KeepTargetUniqueFromKoreanPower(string slot, string id)
+        {
+            var target = ReadKeepTarget();
+            var settings = KeepSettings(target);
+            var ocr = new OcrHandler(NullLogger<OcrHandler>.Instance, new TestSettings());
+            var uniques = JsonSerializer.Deserialize<List<UniqueInfo>>(File.ReadAllText("Data/Uniques.koKR.json"))!;
+            var item = new ItemTooltipDescriptor
+            {
+                ItemType = slot, IsUniqueItem = true,
+                OcrResultAspect = ocr.ConvertToUnique(uniques.Single(u => u.IdName == id).DescriptionClean)
+            };
+            Assert.That(item.OcrResultAspect.AffixId, Is.EqualTo(id));
+            Assert.That(VeyraKeepRecommendation.Evaluate(item, settings, [target]), Is.EqualTo(target.Name));
+            item.OcrResultAspect.TextClean = "  ";
+            Assert.That(VeyraKeepRecommendation.Evaluate(item, settings, [target]), Is.Empty);
+        }
+
+        [Test]
+        public void KeepThreeDistinctKoreanRollsOnTheRightSlot()
+        {
+            var target = ReadKeepTarget();
+            var settings = KeepSettings(target);
+            var ocr = new OcrHandler(NullLogger<OcrHandler>.Instance, new TestSettings());
+            var item = new ItemTooltipDescriptor { ItemType = "chest" };
+            void Add(string text, string type = "normal")
+            {
+                item.OcrResultAffixes.Add(new() { AreaIndex = item.ItemAffixAreas.Count, OcrResult = ocr.ConvertToAffix(text) });
+                item.ItemAffixAreas.Add(new() { AffixType = type });
+            }
+            string Evaluate() => VeyraKeepRecommendation.Evaluate(item, settings, [target]);
+            Add("지능 +72");
+            Add("최대 생명력 +583");
+            Add("최대 생명력 +128");
+            Add("방어도 +548", "tempered");
+            Assert.That(Evaluate(), Is.Empty);
+            Add("방어도 +548", "greater");
+            Assert.That(Evaluate(), Is.EqualTo(target.Name));
+            Assert.That(settings.SelectedAffixPreset, Does.Contain("초반"));
+            item.ItemType = "gloves";
+            Assert.That(Evaluate(), Is.Empty);
+            item.ItemType = "chest";
+            item.IsUniqueItem = true;
+            item.OcrResultAspect = new() { AffixId = "Other", TextClean = "다른 고유 효과" };
+            Assert.That(Evaluate(), Is.Empty);
+            item.IsUniqueItem = false;
+            settings.IsMultiBuildModeEnabled = true;
+            Assert.That(Evaluate(), Is.Empty);
+            settings.IsMultiBuildModeEnabled = false;
+            settings.SelectedAffixPreset = target.Name;
+            Assert.That(Evaluate(), Is.Empty);
+            settings.SelectedAffixPreset = "Starter";
+            settings.VeyraKeepPreset = "";
+            Assert.That(Evaluate(), Is.Empty);
+        }
+
         [TestCase(true, false, 1.0, true)]
         [TestCase(true, false, 0.95, true)]
         [TestCase(true, true, 1.0, false)]
