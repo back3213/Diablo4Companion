@@ -60,6 +60,8 @@ namespace D4Companion.Entities
         public bool IsTradeOverlayEnabled { get; set; } = true;
         public bool IsTuningPrismHintsEnabled { get; set; } = false;
         public bool IsUniqueDetectionEnabled { get; set; } = true;
+        public bool IsVeyraCaptureEnabled { get; set; } = false;
+        public bool IsVeyraOverlayEnabled { get; set; } = false;
         public int ItemPowerLimit { get; set; } = 800;
         public bool LaunchMinimized { get; set; } = false;
         public int MinimalOcrMatchType { get; set; } = 75;

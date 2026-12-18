@@ -8,6 +8,14 @@ BitBlt
 DeleteDC
 ReleaseDC
 GetForegroundWindow
+GetWindowThreadProcessId
+IsIconic
+IsWindowVisible
+GetWindow
+GetWindowLong
+WINDOW_EX_STYLE
+SetThreadDpiAwarenessContext
+DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
 GetCursorInfo
 GetDpiForSystem
 EnumDisplayMonitors

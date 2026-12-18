@@ -22,6 +22,7 @@ namespace D4Companion.Messages
     public class ScreenCaptureReadyMessageParams
     {
         public Bitmap? CurrentScreen { get; set; }
+        public bool IsVeyra { get; init; }
     }
 
     public class TakeScreenshotRequestedMessage
@@ -37,5 +38,7 @@ namespace D4Companion.Messages
     public class WindowHandleUpdatedMessageParams
     {
         public HWND WindowHandle { get; set; }
+        public bool IsVeyra { get; init; }
+        public Rectangle[]? VisibleAreas { get; init; }
     }
 }

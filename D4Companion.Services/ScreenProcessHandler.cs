@@ -86,6 +86,7 @@ namespace D4Companion.Services
         #region Properties
 
         public bool IsEnabled { get => _isEnabled; set => _isEnabled = value; }
+        public bool IsBusy => _processTask is { IsCompleted: false };
 
         #endregion
 
@@ -112,11 +113,7 @@ namespace D4Companion.Services
         {
             var screenCaptureReadyMessageParams = message.Value;
 
-            bool doDispose = false;
-            if (!IsEnabled) doDispose = true;
-            if (_processTask != null && (_processTask.Status.Equals(TaskStatus.Running) || _processTask.Status.Equals(TaskStatus.WaitingForActivation))) doDispose = true;
-
-            if (doDispose)
+            if (!IsEnabled || IsBusy)
             {
                 // Dispose Bitmap image of screen when previous ProcessScreen task is not yet ready.
                 screenCaptureReadyMessageParams.CurrentScreen?.Dispose();
@@ -140,7 +137,7 @@ namespace D4Companion.Services
             _processTask?.Dispose();
             _processTask = Task.Run(() =>
             {
-                ProcessScreen(screenCaptureReadyMessageParams.CurrentScreen);
+                ProcessScreen(screenCaptureReadyMessageParams.CurrentScreen, screenCaptureReadyMessageParams.IsVeyra);
                 // Dispose Bitmap image of screen when ready.
                 screenCaptureReadyMessageParams.CurrentScreen?.Dispose();
                 screenCaptureReadyMessageParams.CurrentScreen = null;
@@ -312,7 +309,7 @@ namespace D4Companion.Services
             }
         }
 
-        private void ProcessScreen(Bitmap? currentScreen)
+        private void ProcessScreen(Bitmap? currentScreen, bool isVeyra)
         {
             //_logger.LogDebug($"{MethodBase.GetCurrentMethod()?.Name}");
 
@@ -352,7 +349,7 @@ namespace D4Companion.Services
                     return;
                 }
 
-                bool result = FindTooltips(currentScreen);
+                bool result = FindTooltips(currentScreen, isVeyra);
 
                 // First search for affix, aspect, and socket locations
                 // Those are used to set the affix areas and limit the search area for the item types.
@@ -396,7 +393,7 @@ namespace D4Companion.Services
                 {
                     if (_currentTooltip.ItemSplitterLocations.Any() && _currentTooltip.HasTooltipTopSplitter)
                     {
-                        result = FindItemTypesPower();
+                        result = FindItemTypesPower(isVeyra);
                     }
                     else
                     {
@@ -524,7 +521,7 @@ namespace D4Companion.Services
             var maxVal = 0.0;
             var minLoc = new Point();
             var maxLoc = new Point();
-            var result = new Mat();
+            using var result = new Mat();
 
             CvInvoke.MatchTemplate(image, template, result, TemplateMatchingType.SqdiffNormed);
             CvInvoke.MinMaxLoc(result, ref minVal, ref maxVal, ref minLoc, ref maxLoc);
@@ -538,7 +535,7 @@ namespace D4Companion.Services
             var maxVal = 0.0;
             var minLoc = new Point();
             var maxLoc = new Point();
-            var result = new Mat();
+            using var result = new Mat();
 
             CvInvoke.MatchTemplate(image, template, result, TemplateMatchingType.SqdiffNormed, templateMasked);
             CvInvoke.MinMaxLoc(result, ref minVal, ref maxVal, ref minLoc, ref maxLoc);
@@ -550,7 +547,7 @@ namespace D4Companion.Services
         /// Searches the current screen for an item tooltip.
         /// </summary>
         /// <returns>True when item tooltip is found.</returns>
-        private bool FindTooltips(Bitmap currentScreenBitmap)
+        private bool FindTooltips(Bitmap currentScreenBitmap, bool isVeyra)
         {
             //_logger.LogDebug($"{MethodBase.GetCurrentMethod()?.Name}");
 
@@ -558,31 +555,36 @@ namespace D4Companion.Services
 
             bool IsDebugInfoEnabled = _settingsManager.Settings.IsDebugInfoEnabled;
 
-            // Create ROI for current tooltip
-            int scanPosX = 0;
-            int scanWidth = (int)(_settingsManager.Settings.TooltipWidth * 2.5);
-            int scanHeigth = (int)(currentScreenBitmap.Height * (_settingsManager.Settings.ScanHeight / 100.0));
-            int scanPosY = currentScreenBitmap.Height - scanHeigth;
-            scanPosX = Math.Max(0, _mouseCoordsX - (scanWidth / 2));
-            scanPosX = scanPosX + scanWidth >= currentScreenBitmap.Width ? currentScreenBitmap.Width - scanWidth : scanPosX;
-            var currentScreenSource = currentScreenBitmap.ToImage<Bgr, byte>();
-            var currentScreen = _settingsManager.Settings.ControllerMode ? currentScreenSource.Clone() : currentScreenSource.Copy(new Rectangle(scanPosX, scanPosY, scanWidth, scanHeigth));
+            // Console selection is independent of the Windows mouse. Keep the PC preference intact.
+            bool useController = isVeyra || _settingsManager.Settings.ControllerMode;
+            var templates = _imageListItemTooltips.Keys;
+            var tooltipImagesFiltered = useController
+                ? templates.Where(_systemPresetManager.IsControllerActive).ToList()
+                : templates.Where(t => t.StartsWith("tooltip_kb_", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (isVeyra && tooltipImagesFiltered.Count == 0)
+            {
+                // A fresh install has no Controllers.json selections. Use the current preset's gamepad icons.
+                tooltipImagesFiltered = templates.Where(t => t.StartsWith("tooltip_gc_", StringComparison.OrdinalIgnoreCase)).ToList();
+            }
+            if (tooltipImagesFiltered.Count == 0 || currentScreenBitmap.Width <= 1) return false;
 
-            // Handle window resize issues
-            if (currentScreen.Width == 1) return false;
+            var scanArea = new Rectangle(Point.Empty, currentScreenBitmap.Size);
+            if (!useController)
+            {
+                scanArea.Width = Math.Min(currentScreenBitmap.Width, (int)(_settingsManager.Settings.TooltipWidth * 2.5));
+                scanArea.Height = (int)(currentScreenBitmap.Height * (_settingsManager.Settings.ScanHeight / 100.0));
+                scanArea.X = Math.Clamp(_mouseCoordsX - scanArea.Width / 2, 0, currentScreenBitmap.Width - scanArea.Width);
+                scanArea.Y = currentScreenBitmap.Height - scanArea.Height;
+            }
 
-            // Convert the image to grayscale
-            var currentScreenFilter = currentScreen.Convert<Gray, byte>();
-
-            // Filter Tooltip images
-            var tooltipImagesFiltered = _settingsManager.Settings.ControllerMode ?
-                _imageListItemTooltips.Keys.ToList().FindAll(t => (t.StartsWith("tooltip_gc_", StringComparison.OrdinalIgnoreCase) || t.StartsWith("tooltip_kb_", StringComparison.OrdinalIgnoreCase)) && _systemPresetManager.IsControllerActive(t)) :
-                _imageListItemTooltips.Keys.ToList().FindAll(t => t.StartsWith("tooltip_kb_", StringComparison.OrdinalIgnoreCase));
+            using var currentScreenSource = currentScreenBitmap.ToImage<Bgr, byte>();
+            using var currentScreen = currentScreenSource.GetSubRect(scanArea);
+            using var currentScreenFilter = currentScreen.Convert<Gray, byte>();
 
             ConcurrentBag<ItemTooltipDescriptor> itemTooltipBag = new ConcurrentBag<ItemTooltipDescriptor>();
             Parallel.ForEach(tooltipImagesFiltered, itemTooltip =>
             {
-                itemTooltipBag.Add(FindTooltip(currentScreenFilter, itemTooltip));
+                itemTooltipBag.Add(FindTooltip(currentScreenFilter, itemTooltip, isVeyra));
             });
 
             // Sort results by similarity
@@ -597,13 +599,8 @@ namespace D4Companion.Services
                 if (itemTooltip.Location.IsEmpty) continue;
 
                 _currentTooltip.Location = itemTooltip.Location;
-                _currentTooltip.OffsetX = _settingsManager.Settings.ControllerMode ? 0 : scanPosX;
-                _currentTooltip.OffsetY = _settingsManager.Settings.ControllerMode ? 0 : scanPosY;
-
-                if (IsDebugInfoEnabled)
-                {
-                    CvInvoke.Rectangle(currentScreen, itemTooltip.Location, new MCvScalar(0, 0, 255), 2);
-                }
+                _currentTooltip.OffsetX = scanArea.X;
+                _currentTooltip.OffsetY = scanArea.Y;
 
                 // Skip foreach after the first valid tooltip is found.
                 break;
@@ -611,9 +608,14 @@ namespace D4Companion.Services
 
             if (IsDebugInfoEnabled)
             {
+                using var preview = currentScreen.Clone();
+                if (!_currentTooltip.Location.IsEmpty)
+                {
+                    CvInvoke.Rectangle(preview, _currentTooltip.Location, new MCvScalar(0, 0, 255), 2);
+                }
                 WeakReferenceMessenger.Default.Send(new ScreenProcessItemTooltipReadyMessage(new ScreenProcessItemTooltipReadyMessageParams
                 {
-                    ProcessedScreen = currentScreen.ToBitmap()
+                    ProcessedScreen = preview.ToBitmap()
                 }));
             }
 
@@ -642,7 +644,7 @@ namespace D4Companion.Services
             return result;
         }
 
-        private ItemTooltipDescriptor FindTooltip(Image<Gray, byte> currentScreen, string currentItemTooltip)
+        private ItemTooltipDescriptor FindTooltip(Image<Gray, byte> currentScreen, string currentItemTooltip, bool isVeyra)
         {
             //_logger.LogDebug($"{MethodBase.GetCurrentMethod()?.Name}");
 
@@ -656,13 +658,27 @@ namespace D4Companion.Services
                     currentItemTooltipImage = _imageListItemTooltips[currentItemTooltip].Clone();
                 }
 
-                if (currentScreen.Width < currentItemTooltipImage.Width) return tooltip;
+                using var template = currentItemTooltipImage;
+                if (currentScreen.Width < template.Width || currentScreen.Height < template.Height) return tooltip;
 
-                var (similarity, location) = FindMatchTemplate(currentScreen, currentItemTooltipImage);
+                var (similarity, location) = FindMatchTemplate(currentScreen, template);
 
-                //_logger.LogDebug($"{MethodBase.GetCurrentMethod()?.Name}: ({currentItemTooltip}) Similarity: {String.Format("{0:0.0000000000}", minVal)} @ {minLoc.X},{minLoc.Y}");
+                double threshold = _settingsManager.Settings.ThresholdSimilarityTooltip;
+                if (isVeyra && similarity >= threshold && currentItemTooltip.StartsWith("tooltip_gc_", StringComparison.OrdinalIgnoreCase))
+                {
+                    // The PS5 prompts in a 4K stream can be about 5% smaller than the PC preset.
+                    // Recheck just the best candidate at console scale, keeping the normal match threshold.
+                    var bounds = new Rectangle(location, template.Size);
+                    bounds.Inflate(4, 4);
+                    bounds.Intersect(new Rectangle(Point.Empty, currentScreen.Size));
+                    using var candidate = currentScreen.GetSubRect(bounds);
+                    using var scaled = template.Resize((int)Math.Round(template.Width * 0.95),
+                        (int)Math.Round(template.Height * 0.95), Inter.Cubic);
+                    (similarity, location) = FindMatchTemplate(candidate, scaled);
+                    location.Offset(bounds.Location);
+                }
 
-                if (similarity < _settingsManager.Settings.ThresholdSimilarityTooltip)
+                if (similarity < threshold && location.Y > 0)
                 {
                     tooltip.Similarity = similarity;
                     tooltip.Location = new Rectangle(new Point(location.X, 0), new Size(_settingsManager.Settings.TooltipWidth, location.Y));
@@ -680,7 +696,7 @@ namespace D4Companion.Services
         /// Processes top of tooltip for itemtypes and power info
         /// </summary>
         /// <returns></returns>
-        private bool FindItemTypesPower()
+        private bool FindItemTypesPower(bool isVeyra)
         {
             //_logger.LogDebug($"{MethodBase.GetCurrentMethod()?.Name}");
 
@@ -693,22 +709,24 @@ namespace D4Companion.Services
             int startY = Math.Max(0, _currentTooltip.ItemSplitterLocations[0].Location.Y - _settingsManager.Settings.TooltipMaxHeight);
             int height = Math.Min(_currentTooltip.ItemSplitterLocations[0].Location.Y, _settingsManager.Settings.TooltipMaxHeight);
             int width = (_currentScreenTooltip!.Width - offsetLeft - offsetRight) <= 0 ? _currentScreenTooltip!.Width - offsetLeft : (_currentScreenTooltip!.Width - offsetLeft - offsetRight);
-            //var area = _currentTooltip.ItemSplitterLocations.Count > 0 ?
-            //    _currentScreenTooltipFilter!.Copy(new Rectangle(0 + offset, startY, _currentScreenTooltip!.Width - offset, height)) :
-            //    _currentScreenTooltipFilter!;
-
-            Image<Gray, byte> area;
-            if (_currentTooltip.ItemSplitterLocations.Count > 0)
+            if (width <= 0 || height <= 0) return false;
+            var rect = new Rectangle(offsetLeft, startY, width, height);
+            using var area = _currentScreenTooltipFilter!.GetSubRect(rect);
+            ReadItemHeader(area);
+            if (isVeyra && _settingsManager.Settings.SelectedAffixLanguage == "koKR" &&
+                string.IsNullOrEmpty(_currentTooltip.OcrResultItemType.TypeId))
             {
-                var rect = new Rectangle(offsetLeft, startY, width, height);
-                area = _currentScreenTooltipFilter!.GetSubRect(rect);
+                // The gold Korean rarity line can merge with the background at the threshold
+                // used for affix dots. Retry just the two lines above the top divider,
+                // excluding the equipment artwork on the right.
+                int retryHeight = Math.Min(height, _currentScreenTooltip.Width * 23 / 100);
+                int retryWidth = Math.Min(width, _currentScreenTooltip.Width * 2 / 3);
+                var retryBounds = new Rectangle(offsetLeft, startY + height - retryHeight, retryWidth, retryHeight);
+                using var crop = _currentScreenTooltip.GetSubRect(retryBounds);
+                using var gray = crop.Convert<Gray, byte>();
+                using var filtered = gray.ThresholdBinaryInv(new Gray(116), new Gray(255));
+                ReadItemHeader(filtered);
             }
-            else
-            {
-                area = _currentScreenTooltipFilter!;
-            }
-
-            FindItemTypePower(area);
             
             if (IsDebugInfoEnabled)
             {
@@ -740,16 +758,14 @@ namespace D4Companion.Services
             return result;
         }        
 
-        private void FindItemTypePower(Image<Gray, byte> areaImageSource)
+        private void ReadItemHeader(Image<Gray, byte> areaImageSource)
         {
-            //_logger.LogDebug($"{MethodBase.GetCurrentMethod()?.Name}");
-
-            string rawText = _ocrHandler.ConvertToTextUpperTooltipSection(areaImageSource.ToBitmap());
-            OcrResult ocrResultPower = _ocrHandler.ConvertToPower(rawText);
-            OcrResultItemType ocrResultItemType = _ocrHandler.ConvertToItemType(rawText);
-
-            _currentTooltip.OcrResultPower = ocrResultPower;
-            _currentTooltip.OcrResultItemType = ocrResultItemType;
+            using var bitmap = areaImageSource.ToBitmap();
+            string rawText = _ocrHandler.ConvertToTextUpperTooltipSection(bitmap);
+            // A second pass for the slot must preserve any power read on the first pass.
+            if (string.IsNullOrEmpty(_currentTooltip.OcrResultPower.TextClean))
+                _currentTooltip.OcrResultPower = _ocrHandler.ConvertToPower(rawText);
+            _currentTooltip.OcrResultItemType = _ocrHandler.ConvertToItemType(rawText);
         }
 
         /// <summary>

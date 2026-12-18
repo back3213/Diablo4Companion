@@ -14,7 +14,6 @@ using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -31,6 +30,7 @@ namespace D4Companion.ViewModels
         private readonly IDashboardManager _dashboardManager;
         private readonly IDialogCoordinator _dialogCoordinator;
         private readonly ILogger _logger;
+        private readonly ISettingsManager _settingsManager;
 
         private int? _badgeCount = null;
         private ScreenCapture _screenCaptureGDI = new ScreenCapture();
@@ -49,12 +49,13 @@ namespace D4Companion.ViewModels
 
         #region Constructors
 
-        public DashboardViewModel(ILogger<DashboardViewModel> logger, IDashboardManager dashboardManager, IDialogCoordinator dialogCoordinator)
+        public DashboardViewModel(ILogger<DashboardViewModel> logger, IDashboardManager dashboardManager, IDialogCoordinator dialogCoordinator, ISettingsManager settingsManager)
         {
             // Init services
             _dashboardManager = dashboardManager;
             _dialogCoordinator = dialogCoordinator;
             _logger = logger;
+            _settingsManager = settingsManager;
 
             // Init messages
             WeakReferenceMessenger.Default.Register<ThumbnailROIUpdatedMessage>(this, HandleThumbnailROIUpdatedMessage);
@@ -272,34 +273,30 @@ namespace D4Companion.ViewModels
 
         private void ToggleDashboardOverlayExecute()
         {
-            var process = Process.GetProcessesByName("Diablo IV").Where(p => p.MainWindowHandle != 0).FirstOrDefault();
-            if (process == null)
+            if (IsDashboardOverlayEnabled)
             {
                 IsDashboardOverlayEnabled = false;
+                WeakReferenceMessenger.Default.Send(new ThumbnailCloseRequestMessage());
                 return;
             }
 
-            IsDashboardOverlayEnabled = !IsDashboardOverlayEnabled;
-            if (IsDashboardOverlayEnabled)
+            HWND window = GameWindow.GetDashboardWindow(_settingsManager.Settings.IsVeyraCaptureEnabled);
+            if (window.IsNull) return;
+
+            IsDashboardOverlayEnabled = true;
+            foreach (var thumbnail in Thumbnails.Where(t => t.IsEnabled))
             {
-                foreach (var thumbnail in Thumbnails.Where(t => t.IsEnabled))
-                {
-                    ThumbnailWindow thumbnailWindow = new ThumbnailWindow((HWND)process.MainWindowHandle, thumbnail);
-                    thumbnailWindow.Show();
-                }
-            }
-            else
-            {
-                  WeakReferenceMessenger.Default.Send(new ThumbnailCloseRequestMessage());
+                ThumbnailWindow thumbnailWindow = new ThumbnailWindow(window, thumbnail);
+                thumbnailWindow.Show();
             }
         }
 
         private void UpdateScreenshotExecute()
         {
-            var process = Process.GetProcessesByName("Diablo IV").Where(p => p.MainWindowHandle != 0).FirstOrDefault();
-            if (process == null) return;
+            HWND window = GameWindow.GetDashboardWindow(_settingsManager.Settings.IsVeyraCaptureEnabled);
+            if (window.IsNull) return;
 
-            var bitmap = _screenCaptureGDI.GetScreenCapture((HWND)process.MainWindowHandle);
+            using var bitmap = _screenCaptureGDI.GetScreenCapture(window);
             var bitmapSource = ScreenCapture.ImageSourceFromBitmap(bitmap);
             bitmapSource?.Freeze();
             if (bitmapSource == null) return;

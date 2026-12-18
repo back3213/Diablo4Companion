@@ -129,6 +129,17 @@ namespace D4Companion.ViewModels
             }
         }
 
+        public bool IsVeyraCaptureEnabled
+        {
+            get => _settingsManager.Settings.IsVeyraCaptureEnabled;
+            set
+            {
+                _settingsManager.Settings.IsVeyraCaptureEnabled = value;
+                OnPropertyChanged(nameof(IsVeyraCaptureEnabled));
+                _settingsManager.SaveSettings();
+            }
+        }
+
         public bool IsDebugModeEnabled
         {
             get => _settingsManager.Settings.DebugMode;

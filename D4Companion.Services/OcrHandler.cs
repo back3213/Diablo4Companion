@@ -52,6 +52,9 @@ namespace D4Companion.Services
         private ObjectPool<Engine> _engines;
         private Language _language = Language.English;
 
+        // The default FuzzierSharp processor strips Hangul and other non-Latin text.
+        private bool PreserveScript => _settingsManager.Settings.SelectedAffixLanguage is "zhCN" or "zhTW" or "ruRU" or "koKR";
+
         [GeneratedRegex(@"<span[^>]*class=['""]ocr_line['""][^>]*id=['""](?<id>[^'""]+)['""][^>]*title=['""]bbox (?<x1>\d+) (?<y1>\d+) (?<x2>\d+) (?<y2>\d+)[^'""]*['""][^>]*>(?<content>.*?)</span>", RegexOptions.Singleline)]
         private static partial Regex LineRegex();
 
@@ -103,6 +106,10 @@ namespace D4Companion.Services
 
         private void HandleAffixLanguageChangedMessage(object recipient, AffixLanguageChangedMessage message)
         {
+            _cacheAffixes.Clear();
+            _cacheAspects.Clear();
+            _cacheItemtypes.Clear();
+            _cacheUniques.Clear();
             SetLanguage();
 
             InitAffixData();
@@ -142,6 +149,16 @@ namespace D4Companion.Services
                         (c != ',') &&
                         (c != '%'))).Trim();
 
+            if (_language == Language.Korean)
+            {
+                textClean = Regex.Replace(textClean, @"\s+", " ");
+                // The console displays the value between the stat and element, e.g. 저항 +1,224 독.
+                if (textClean.StartsWith("저항 ", StringComparison.Ordinal))
+                {
+                    string resistance = textClean[3..] + " 저항";
+                    if (_affixMapDescriptionToId.ContainsKey(resistance)) textClean = resistance;
+                }
+            }
             var affixResult = TextToAffixCached(textClean);
             double textValue = TextToAffixValue(rawText);
 
@@ -346,9 +363,7 @@ namespace D4Companion.Services
             int powerIndex = -1;
             for (int i = lines.Count - 1; i >= 0; i--)
             {
-                string resultString = Regex.Match(lines[i], @"^\d+").Value;
-                // Item power 150 is the minimum value for Tier 1 items.
-                if (resultString.Length >= 3 && int.Parse(resultString) >= 150)
+                if (ReadItemPower(lines[i]).Length > 0)
                 {
                     powerIndex = i;
                     break;
@@ -437,9 +452,8 @@ namespace D4Companion.Services
 
             for (int i = lines.Count - 1; i >= 0; i--)
             {
-                string resultString = Regex.Match(lines[i], @"^\d+").Value;
-                // Item power 150 is the minimum value for Tier 1 items.
-                if (resultString.Length >= 3 && int.Parse(resultString) >= 150)
+                string resultString = ReadItemPower(lines[i]);
+                if (resultString.Length > 0)
                 {
                     result.Text = lines[i];
                     result.TextClean = resultString;
@@ -448,6 +462,14 @@ namespace D4Companion.Services
             }
 
             return result;
+        }
+
+        private string ReadItemPower(string line)
+        {
+            string digits = _language == Language.Korean
+                ? Regex.Match(line, @"^\s*아\s*이\s*템\s*위\s*력\s*[:：]?\s*(\d[\d,]*)").Groups[1].Value.Replace(",", "")
+                : Regex.Match(line, @"^\d+").Value;
+            return int.TryParse(digits, out int power) && power >= 150 ? digits : string.Empty;
         }
 
         /// <summary>
@@ -555,7 +577,11 @@ namespace D4Companion.Services
                     string result = string.Empty;
                     using (var page = engine.Process(img, PageSegMode.SparseText))
                     {                       
-                        result = ParseHOcrText(page.HOcrText());                            
+                        // Keep Korean lines together. The word-level parser discards power values
+                        // to the right of the label and can split the Korean item type.
+                        result = _language == Language.Korean
+                            ? string.Join('\n', page.Text.Split('\n').Where(line => Regex.IsMatch(line, "[가-힣]")))
+                            : ParseHOcrText(page.HOcrText());
                     }
                     //watch.Stop();
                     //var elapsedMs = watch.ElapsedMilliseconds;
@@ -932,13 +958,10 @@ namespace D4Companion.Services
 
         private (int, string, string, string) TextToAffix(string text)
         {
-            string language = _settingsManager.Settings.SelectedAffixLanguage;
-            bool disablePreprocessor = language.Equals("zhCN") || language.Equals("zhTW") || language.Equals("ruRU");
-
             // Notes
             // DefaultRatioScorer: Fast but does not work well with single word affixes like "Thorns". But doesn't have the TokenSetScorer issues.
             // TokenSetScorer: Picks the wrong "+#% Damage" instead of the longer "+#% Shadow Damage Over Time".
-            var result = disablePreprocessor ?
+            var result = PreserveScript ?
                 Process.ExtractOne(text, _affixDescriptions, processor: (s) => s, scorer: ScorerCache.Get<DefaultRatioScorer>()) :
                 Process.ExtractOne(text, _affixDescriptions, scorer: ScorerCache.Get<DefaultRatioScorer>());
 
@@ -979,12 +1002,9 @@ namespace D4Companion.Services
 
         private string TextToAspect(string text)
         {
-            string language = _settingsManager.Settings.SelectedAffixLanguage;
-            bool disablePreprocessor = language.Equals("zhCN") || language.Equals("zhTW") || language.Equals("ruRU");
-
             // Notes
             // TokenSetScorer: Fastest for large amount of text like the aspect descriptions.
-            var result = disablePreprocessor ?
+            var result = PreserveScript ?
                 Process.ExtractOne(text, _aspectDescriptions, processor: (s) => s, scorer: ScorerCache.Get<TokenSetScorer>()) :
                 Process.ExtractOne(text, _aspectDescriptions, scorer: ScorerCache.Get<TokenSetScorer>());
 
@@ -1000,12 +1020,9 @@ namespace D4Companion.Services
 
         private string TextToUnique(string text)
         {
-            string language = _settingsManager.Settings.SelectedAffixLanguage;
-            bool disablePreprocessor = language.Equals("zhCN") || language.Equals("zhTW") || language.Equals("ruRU");
-
             // Notes
             // TokenSetScorer: Fastest for large amount of text like the aspect descriptions.
-            var result = disablePreprocessor ?
+            var result = PreserveScript ?
                 Process.ExtractOne(text, _uniqueDescriptions, processor: (s) => s, scorer: ScorerCache.Get<TokenSetScorer>()) :
                 Process.ExtractOne(text, _uniqueDescriptions, scorer: ScorerCache.Get<TokenSetScorer>());
 
@@ -1021,12 +1038,9 @@ namespace D4Companion.Services
 
         private (int, string, string, string) TextToRune(string text)
         {
-            string language = _settingsManager.Settings.SelectedAffixLanguage;
-            bool disablePreprocessor = language.Equals("zhCN") || language.Equals("zhTW") || language.Equals("ruRU");
-
             // Notes
             // TokenSetScorer: Fastest for large amount of text like the aspect descriptions.
-            var result = disablePreprocessor ?
+            var result = PreserveScript ?
                 Process.ExtractOne(text, _runeDescriptions, processor: (s) => s, scorer: ScorerCache.Get<TokenSetScorer>()) :
                 Process.ExtractOne(text, _runeDescriptions, scorer: ScorerCache.Get<TokenSetScorer>());
 
@@ -1037,12 +1051,9 @@ namespace D4Companion.Services
 
         private string TextToSigil(string text)
         {
-            string language = _settingsManager.Settings.SelectedAffixLanguage;
-            bool disablePreprocessor = language.Equals("zhCN") || language.Equals("zhTW") || language.Equals("ruRU");
-
             // Notes
             // WeightedRatioScorer: This is the default scorer but is bugged in some cases. See https://github.com/JakeBayer/FuzzySharp/issues/47
-            var result = disablePreprocessor ?
+            var result = PreserveScript ?
                 Process.ExtractOne(text, _sigilNames, processor: (s) => s, scorer: ScorerCache.Get<TokenSetScorer>()) :
                 Process.ExtractOne(text, _sigilNames, scorer: ScorerCache.Get<TokenSetScorer>());
 
@@ -1062,10 +1073,7 @@ namespace D4Companion.Services
         /// description, the corresponding item type identifier, and the rarity as a string.</returns>
         private (int, string, string, string, string) TextToItemType(string text)
         {
-            string language = _settingsManager.Settings.SelectedAffixLanguage;
-            bool disablePreprocessor = language.Equals("zhCN") || language.Equals("zhTW") || language.Equals("ruRU");
-
-            var result = disablePreprocessor ?
+            var result = PreserveScript ?
                 Process.ExtractOne(text, _itemTypesDescriptions, processor: (s) => s, scorer: ScorerCache.Get<DefaultRatioScorer>()):
                 Process.ExtractOne(text, _itemTypesDescriptions, scorer: ScorerCache.Get<DefaultRatioScorer>());
 

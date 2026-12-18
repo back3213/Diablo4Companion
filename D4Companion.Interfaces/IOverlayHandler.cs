@@ -8,5 +8,6 @@ namespace D4Companion.Interfaces
 {
     public interface IOverlayHandler
     {
+        IntPtr WindowHandle { get; }
     }
 }

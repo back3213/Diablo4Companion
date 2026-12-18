@@ -319,6 +319,12 @@
   <data name="rsCapControllerMode" xml:space="preserve">
     <value>Controller Mode</value>
   </data>
+  <data name="rsCapVeyraCapture" xml:space="preserve">
+    <value>Veyra Capture</value>
+  </data>
+  <data name="rsTooltipVeyraCapture" xml:space="preserve">
+    <value>Scan the visible parts of Veyra for controller tooltips, even when another window has focus. Minimize Veyra to pause. Turn this off for other games or videos.</value>
+  </data>
   <data name="rsCapSwitchPreset" xml:space="preserve">
     <value>Switch Preset</value>
   </data>

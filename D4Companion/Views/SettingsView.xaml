@@ -48,6 +48,7 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -242,6 +243,19 @@
                     Grid.Row="10" Grid.Column="2"
                     Margin="0 0 5 0" 
                     HorizontalAlignment="Right" VerticalAlignment="Center" ToolTip="{loc:LocExtension rsTooltipOverlayConfig}">
+                    <iconPacks:PackIconMaterial Kind="InformationOutline" Width="16" Height="16"/>
+                </Label>
+
+                <mah:ToggleSwitch
+                    Grid.Row="11" Grid.Column="0"
+                    IsOn="{Binding IsVeyraCaptureEnabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                    OffContent="{loc:LocExtension rsCapVeyraCapture}"
+                    OnContent="{loc:LocExtension rsCapVeyraCapture}"
+                    ToolTip="{loc:LocExtension rsTooltipVeyraCapture}"/>
+                <Label
+                    Grid.Row="11" Grid.Column="2"
+                    Margin="0 0 5 0"
+                    HorizontalAlignment="Right" VerticalAlignment="Center" ToolTip="{loc:LocExtension rsTooltipVeyraCapture}">
                     <iconPacks:PackIconMaterial Kind="InformationOutline" Width="16" Height="16"/>
                 </Label>
 

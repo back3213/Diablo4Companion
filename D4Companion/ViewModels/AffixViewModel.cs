@@ -268,6 +268,15 @@ namespace D4Companion.ViewModels
                 {
                     IsEnabled = value
                 }));
+                if (_settingsManager.Settings.IsVeyraCaptureEnabled)
+                {
+                    _logger.LogInformation("Veyra overlay enabled: {Enabled}", value);
+                    if (_settingsManager.Settings.IsVeyraOverlayEnabled != value)
+                    {
+                        _settingsManager.Settings.IsVeyraOverlayEnabled = value;
+                        _settingsManager.SaveSettings();
+                    }
+                }
             }
         }
 
@@ -721,6 +730,10 @@ namespace D4Companion.ViewModels
 
             // Load selected runes
             UpdateSelectedRunes();
+
+            // Restore through the power button's normal path after all handlers have registered.
+            if (_settingsManager.Settings.IsVeyraCaptureEnabled && _settingsManager.Settings.IsVeyraOverlayEnabled)
+                IsAffixOverlayEnabled = true;
         }
 
         private void HandleSelectedAffixesChangedMessage(object recipient, SelectedAffixesChangedMessage message)

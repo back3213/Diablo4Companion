@@ -4,7 +4,6 @@ using D4Companion.Helpers;
 using D4Companion.Interfaces;
 using D4Companion.Messages;
 using Microsoft.Extensions.Logging;
-using System.Diagnostics;
 using System.Drawing;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -18,8 +17,13 @@ namespace D4Companion.Services
     {
         private readonly ILogger _logger;
         private readonly ISettingsManager _settingsManager;
+        private readonly IScreenProcessHandler _screenProcessHandler;
+        private readonly IOverlayHandler _overlayHandler;
 
-        private Bitmap? _currentScreen = null;
+        private Bitmap? _lockedScreen;
+        private HWND _lastVeyra;
+        private bool _inBackground;
+        private volatile bool _veyraActive;
         private double _delayUpdateMouse = ScreenCaptureConstants.DelayMouse;
         private double _delayUpdateScreen = ScreenCaptureConstants.DefaultDelay;
         private bool _isEnabled = false;
@@ -33,11 +37,14 @@ namespace D4Companion.Services
 
         #region Constructors
 
-        public ScreenCaptureHandler(ILogger<ScreenCaptureHandler> logger, ISettingsManager settingsManager)
+        public ScreenCaptureHandler(ILogger<ScreenCaptureHandler> logger, ISettingsManager settingsManager,
+            IScreenProcessHandler screenProcessHandler, IOverlayHandler overlayHandler)
         {
             // Init services
             _logger = logger;
             _settingsManager = settingsManager;
+            _screenProcessHandler = screenProcessHandler;
+            _overlayHandler = overlayHandler;
 
             // Init messages
             WeakReferenceMessenger.Default.Register<ApplicationLoadedMessage>(this, HandleApplicationLoadedMessage);
@@ -159,117 +166,88 @@ namespace D4Companion.Services
 
         private void UpdateScreen()
         {
-            // Note: Keep windowHandle local. On some systems making this a private class variable somehow locks the variable and prevents any garbage collection from happening.
-            // Memory usage jumps to 10GB+ after a few minutes.
-            HWND windowHandle = HWND.Null;
+            var settings = _settingsManager.Settings;
+            var (windowHandle, isVeyra) = settings.DebugMode
+                ? (GameWindow.GetDebugWindow(), false)
+                : GameWindow.GetCaptureTarget(settings.IsVeyraCaptureEnabled, _lastVeyra);
 
-            bool windowFound = false;
-            Process[] processes = new Process[0];
-            Process[] processesGeForceNOW = new Process[0];
+            using var pixels = new ScreenCapture.PhysicalPixelScope(isVeyra);
+            Rectangle bounds = Rectangle.Empty;
+            if (!windowHandle.IsNull && PInvoke.GetWindowRect(windowHandle, out RECT region))
+                bounds = Rectangle.FromLTRB(region.left, region.top, region.right, region.bottom);
 
-            if (_settingsManager.Settings.DebugMode)
+            if (isVeyra) _lastVeyra = windowHandle;
+            else if (!settings.IsVeyraCaptureEnabled) _lastVeyra = HWND.Null;
+            var visible = isVeyra && bounds.Width > 0 && bounds.Height > 100
+                ? GameWindow.GetVisibleAreas(windowHandle, bounds, _overlayHandler.WindowHandle)
+                : null;
+            if (bounds.Width <= 0 || bounds.Height <= 100 || visible is { Length: 0 })
             {
-                // Debug mode - using firefox
-                processes = Process.GetProcessesByName("firefox");
-                foreach (Process p in processes)
+                _offsetTop = 0;
+                _offsetLeft = 0;
+                _lockedScreen?.Dispose();
+                _lockedScreen = null;
+                if (_veyraActive)
                 {
-                    windowHandle = (HWND)p.MainWindowHandle;
-                    if (p.MainWindowTitle.StartsWith("Screenshot"))
+                    _logger.LogInformation("Veyra capture paused");
+                    _veyraActive = false;
+                    WeakReferenceMessenger.Default.Send(new WindowHandleUpdatedMessage(new WindowHandleUpdatedMessageParams
                     {
-                        windowFound = true;
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                HWND windowHandleActive = PInvoke.GetForegroundWindow();
-
-                // Release mode - using game client
-                processes = Process.GetProcessesByName("Diablo IV");
-                foreach (Process p in processes)
-                {
-                    windowHandle = (HWND)p.MainWindowHandle;
-                    if (windowHandle == windowHandleActive)
-                    {
-                        windowFound = true;
-                        break;
-                    }
-                }
-
-                if (!windowFound)
-                {
-                    // Release mode - using GeForceNOW
-                    processesGeForceNOW = Process.GetProcessesByName("GeForceNOW");
-                    foreach (Process p in processesGeForceNOW)
-                    {
-                        windowHandle = (HWND)p.MainWindowHandle;
-                        if (windowHandle == windowHandleActive && p.MainWindowTitle.Contains("Diablo"))
-                        {
-                            windowFound = true;
-                            break;
-                        }
-                    }
-                }
-
-                // Skip screencapture process when there is no active Diablo window.
-                if (windowHandleActive == HWND.Null || windowHandleActive != windowHandle)
-                {
-                    // Reset offset used for mousecoordinates.
-                    _offsetTop = 0;
-                    _offsetLeft = 0;
-
-                    // Reset screencapture. Empty screencapture will clear tooltip.
-                    _currentScreen = null;
-                    WeakReferenceMessenger.Default.Send(new ScreenCaptureReadyMessage(new ScreenCaptureReadyMessageParams
-                    {
-                        CurrentScreen = _currentScreen
+                        IsVeyra = true,
+                        VisibleAreas = []
                     }));
-                    _delayUpdateScreen = ScreenCaptureConstants.DelayErrorShort;
-                    return;
                 }
+                WeakReferenceMessenger.Default.Send(new ScreenCaptureReadyMessage(new ScreenCaptureReadyMessageParams()));
+                _delayUpdateScreen = isVeyra ? 200 : ScreenCaptureConstants.DelayErrorShort;
+                return;
             }
 
-            if (!windowHandle.IsNull)
+            _offsetTop = bounds.Top;
+            _offsetLeft = bounds.Left;
+            _delayUpdateScreen = settings.ScreenCaptureDelay;
+
+            bool background = isVeyra && PInvoke.GetForegroundWindow() != windowHandle;
+            if (isVeyra && (!_veyraActive || _inBackground != background))
             {
-                WeakReferenceMessenger.Default.Send(new WindowHandleUpdatedMessage(new WindowHandleUpdatedMessageParams
+                _logger.LogInformation("Veyra window detected ({Width}x{Height}), preset {Preset}, language {Language}, background {Background}, visible areas {Count}",
+                    bounds.Width, bounds.Height, settings.SelectedSystemPreset, settings.SelectedAffixLanguage, background, visible!.Length);
+            }
+            _inBackground = background;
+            if (_veyraActive != isVeyra || !IsScreencaptureLocked)
+            {
+                _lockedScreen?.Dispose();
+                _lockedScreen = null;
+            }
+            _veyraActive = isVeyra;
+
+            WeakReferenceMessenger.Default.Send(new WindowHandleUpdatedMessage(new WindowHandleUpdatedMessageParams
+            {
+                WindowHandle = windowHandle,
+                IsVeyra = isVeyra,
+                VisibleAreas = visible
+            }));
+
+            // Avoid copying another 4K frame while the previous one is still being processed.
+            if (IsEnabled && (!_screenProcessHandler.IsBusy || _isSaveScreenshotRequested))
+            {
+                // The receiver disposes each submitted frame. Keep a separate copy for debug lock.
+                var screen = _lockedScreen == null ? _screenCapture.GetScreenCapture(windowHandle, bounds, visible) : (Bitmap)_lockedScreen.Clone();
+                if (IsScreencaptureLocked && _lockedScreen == null && screen != null)
                 {
-                    WindowHandle = windowHandle
+                    _lockedScreen = (Bitmap)screen.Clone();
+                }
+
+                if (_isSaveScreenshotRequested && screen != null)
+                {
+                    _isSaveScreenshotRequested = false;
+                    ScreenCapture.WriteBitmapToFile($"Screenshots/{settings.SelectedSystemPreset}_{DateTime.Now.ToFileTimeUtc()}.png", screen);
+                }
+
+                WeakReferenceMessenger.Default.Send(new ScreenCaptureReadyMessage(new ScreenCaptureReadyMessageParams
+                {
+                    CurrentScreen = screen,
+                    IsVeyra = isVeyra
                 }));
-
-                // Update window position
-                RECT region;
-                PInvoke.GetWindowRect(windowHandle, out region);
-                _offsetTop = region.top;
-                _offsetLeft = region.left;
-
-                if (IsEnabled)
-                {
-                    if (!IsScreencaptureLocked)
-                    {
-                        _currentScreen = _screenCapture.GetScreenCapture(windowHandle) ?? _currentScreen;
-                        //_currentScreen = new Bitmap("debug-path-to-image");
-                    }
-
-                    if (_isSaveScreenshotRequested)
-                    {
-                        _isSaveScreenshotRequested = false;
-                        ScreenCapture.WriteBitmapToFile($"Screenshots/{_settingsManager.Settings.SelectedSystemPreset}_{DateTime.Now.ToFileTimeUtc()}.png", _currentScreen);
-                    }
-
-                    WeakReferenceMessenger.Default.Send(new ScreenCaptureReadyMessage(new ScreenCaptureReadyMessageParams
-                    {
-                        CurrentScreen = _currentScreen
-                    }));
-                }
-
-                _delayUpdateScreen = _settingsManager.Settings.ScreenCaptureDelay;
-            }
-            else
-            {
-                _logger.LogWarning($"{MethodBase.GetCurrentMethod()?.Name}: Invalid windowHandle. Diablo IV processes found: {processes.Length}. Retry in {ScreenCaptureConstants.DelayError / 1000} seconds.");
-                _logger.LogWarning($"{MethodBase.GetCurrentMethod()?.Name}: Invalid windowHandle. Diablo IV (GeForceNOW) processes found: {processesGeForceNOW.Length}. Retry in {ScreenCaptureConstants.DelayError / 1000} seconds.");
-                _delayUpdateScreen = ScreenCaptureConstants.DelayError;
             }
 
             if(!_timerDispose.Enabled)
@@ -284,6 +262,7 @@ namespace D4Companion.Services
 
         private void UpdateMouse()
         {
+            using var pixels = new ScreenCapture.PhysicalPixelScope(_veyraActive);
             CURSORINFO cursorInfo = new CURSORINFO();
             cursorInfo.cbSize = (uint)Marshal.SizeOf(cursorInfo);
             PInvoke.GetCursorInfo(ref cursorInfo);

@@ -551,6 +551,9 @@
     <None Update="Data\Uniques.zhTW.json">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
+    <None Include="..\downloads\systempresets\images\2160p_SSF\**\*.png"
+          Link="Images\2160p_Veyra\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Images\2160p_Veyra\config.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Images\Menu\icon_diablo.png">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>

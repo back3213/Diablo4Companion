@@ -23,6 +23,7 @@ namespace D4Companion.Services
         private readonly ISettingsManager _settingsManager;
 
         private GraphicsWindow? _window = null;
+        public IntPtr WindowHandle => _window?.Handle ?? IntPtr.Zero;
         private readonly Dictionary<string, SolidBrush> _brushes = new Dictionary<string, SolidBrush>();
         private readonly Dictionary<string, Font> _fonts = new Dictionary<string, Font>();
         private readonly Dictionary<string, Image> _images = new Dictionary<string, Image>();
@@ -40,6 +41,11 @@ namespace D4Companion.Services
         private DispatcherTimer _paragonStepTimer = new();
         private DateTime _lastResetTopMostStateCall = DateTime.MinValue;
         HWND _windowHandle = HWND.Null;
+        private volatile bool _isVeyra;
+        private volatile System.Drawing.Rectangle[]? _visibleAreas;
+        private bool IsVeyraInactive => _isVeyra &&
+            (!_settingsManager.Settings.IsVeyraCaptureEnabled || _visibleAreas is not { Length: > 0 } ||
+             !PInvoke.IsWindowVisible(_windowHandle) || PInvoke.IsIconic(_windowHandle));
 
         private string _currentParagonBoard = string.Empty;
         private int _currentParagonBoardIndex = 0;
@@ -118,12 +124,33 @@ namespace D4Companion.Services
 
         private void DrawGraphics(object? sender, DrawGraphicsEventArgs e)
         {
+            var gfx = e.Graphics;
+            gfx.ClearScene();
+            if (_window == null || IsVeyraInactive) return;
+
+            var visible = _visibleAreas;
+            if (visible == null || (visible.Length == 1 && visible[0].Width == _window.Width &&
+                                    visible[0].Height == _window.Height))
+            {
+                DrawVisibleContent(sender, e);
+                return;
+            }
+
+            // A topmost overlay must not paint over windows in front of the stream,
+            // even while the OCR worker is finishing a frame taken before the switch.
+            foreach (var area in visible)
+            {
+                gfx.ClipRegionStart(area.Left, area.Top, area.Right, area.Bottom);
+                try { DrawVisibleContent(sender, e); }
+                finally { gfx.ClipRegionEnd(); }
+            }
+        }
+
+        private void DrawVisibleContent(object? sender, DrawGraphicsEventArgs e)
+        {
             try
             {
-                // Clear
                 var gfx = e.Graphics;
-                gfx.ClearScene();
-
                 if (_window == null) return;
 
                 // Tooltip
@@ -943,6 +970,14 @@ namespace D4Companion.Services
 
         private void HandleMouseUpdatedMessage(object recipient, MouseUpdatedMessage message)
         {
+            bool inactive = IsVeyraInactive;
+            // A controller session can park the pointer over the invisible top-left
+            // menu for a long time. A hidden menu must not flip the overlay switch.
+            bool allowHover = !inactive && (!_isVeyra || (_settingsManager.Settings.ShowOverlayIcon &&
+                PInvoke.GetForegroundWindow() == _windowHandle));
+            foreach (var item in _overlayMenuItems)
+                item.UpdateHover(message.Value, allowHover);
+            if (inactive) return;
             var mouseUpdatedMessageParams = message.Value;
 
             // Handle mouse events for paragon mode
@@ -1010,6 +1045,8 @@ namespace D4Companion.Services
         private void HandleWindowHandleUpdatedMessage(object recipient, WindowHandleUpdatedMessage message)
         {
             var windowHandleUpdatedMessageParams = message.Value;
+            _visibleAreas = windowHandleUpdatedMessageParams.VisibleAreas;
+            if (windowHandleUpdatedMessageParams.WindowHandle.IsNull) return;
 
             // Check if the new WindowHandle is valid
             if (!IsValidWindowSize(windowHandleUpdatedMessageParams.WindowHandle))
@@ -1017,15 +1054,9 @@ namespace D4Companion.Services
                 return;
             }
 
-            // Check if the window bounds have changed
-            if (HasNewWindowBounds(windowHandleUpdatedMessageParams.WindowHandle))
-            {
-                _window?.FitTo(windowHandleUpdatedMessageParams.WindowHandle);
-                return;
-            }
-
-            // Check if there is a new windowhandle
-            if (!_windowHandle.Equals(windowHandleUpdatedMessageParams.WindowHandle))
+            _isVeyra = windowHandleUpdatedMessageParams.IsVeyra;
+            if (_windowHandle != windowHandleUpdatedMessageParams.WindowHandle ||
+                HasNewWindowBounds(windowHandleUpdatedMessageParams.WindowHandle))
             {
                 _windowHandle = windowHandleUpdatedMessageParams.WindowHandle;
 
@@ -1102,8 +1133,11 @@ namespace D4Companion.Services
                 {
                     lock (_lockWindowHandle)
                     {
-                        _window.Create();
-                        _window.FitTo(_windowHandle);
+                        using (new Helpers.ScreenCapture.PhysicalPixelScope(_isVeyra))
+                        {
+                            _window.Create();
+                            _window.FitTo(_windowHandle);
+                        }
                         _window.Join();
                     }
                 });
@@ -1212,11 +1246,7 @@ namespace D4Companion.Services
 
         public OverlayMenuItem(ISettingsManager settingsManager)
         {
-            // Init services
             _settingsManager = settingsManager;
-
-            // Init messages
-            WeakReferenceMessenger.Default.Register<MouseUpdatedMessage>(this, HandleMouseUpdatedMessage);
         }
 
         #endregion
@@ -1251,11 +1281,10 @@ namespace D4Companion.Services
 
         #region Event handlers
 
-        protected void HandleMouseUpdatedMessage(object recipient, MouseUpdatedMessage message)
+        public void UpdateHover(MouseUpdatedMessageParams mouseUpdatedMessageParams, bool allowHover)
         {
-            var mouseUpdatedMessageParams = message.Value;
-
-            bool isOnOverlayMenuItem = mouseUpdatedMessageParams.CoordsMouseX >= Left && mouseUpdatedMessageParams.CoordsMouseX <= Left + Width &&
+            bool isOnOverlayMenuItem = allowHover &&
+                mouseUpdatedMessageParams.CoordsMouseX >= Left && mouseUpdatedMessageParams.CoordsMouseX <= Left + Width &&
                 mouseUpdatedMessageParams.CoordsMouseY >= Top && mouseUpdatedMessageParams.CoordsMouseY <= Top + Height;
 
             if (isOnOverlayMenuItem)

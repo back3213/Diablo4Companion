@@ -9,21 +9,70 @@ using System.Windows.Media.Imaging;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Gdi;
+using Windows.Win32.UI.HiDpi;
 
 namespace D4Companion.Helpers
 {
     public class ScreenCapture
     {
+        // Read window bounds and copy pixels in the same coordinate space, even at 150% desktop scaling.
+        public readonly struct PhysicalPixelScope : IDisposable
+        {
+            private readonly DPI_AWARENESS_CONTEXT _previous;
+
+            public PhysicalPixelScope(bool enabled)
+            {
+                if (enabled && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 15063))
+                {
+                    _previous = PInvoke.SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+                }
+            }
+
+            public void Dispose()
+            {
+                if (!_previous.IsNull && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 15063))
+                {
+                    PInvoke.SetThreadDpiAwarenessContext(_previous);
+                }
+            }
+        }
+
         // Docs: https://docs.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-bitblt
         const int SRCCOPY = 0x00CC0020;
         const int CAPTUREBLT = 0x40000000;
 
-        public Bitmap GetScreenCapture(HWND windowHandle)
+        public Bitmap? GetScreenCapture(HWND windowHandle, Rectangle? expectedBounds = null, Rectangle[]? visibleAreas = null)
         {
-            Bitmap bitmap;
+            if (!PInvoke.GetWindowRect(windowHandle, out RECT region) ||
+                region.right <= region.left || region.bottom <= region.top) return null;
 
-            RECT region;
-            PInvoke.GetWindowRect(windowHandle, out region);
+            if (visibleAreas != null)
+            {
+                var bounds = Rectangle.FromLTRB(region.left, region.top, region.right, region.bottom);
+                if (visibleAreas.Length == 0 || bounds != expectedBounds || !GameWindow.IsDisplayed(windowHandle))
+                    return null;
+
+                if (visibleAreas.Length != 1 || visibleAreas[0].Size != bounds.Size)
+                {
+                    // Preserve the full frame geometry for templates and mouse offsets.
+                    // Copy only exposed pixels, leaving covered portions black.
+                    var frame = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppRgb);
+                    try
+                    {
+                        using var graphics = Graphics.FromImage(frame);
+                        graphics.Clear(Color.Black);
+                        foreach (var area in visibleAreas)
+                            graphics.CopyFromScreen(bounds.X + area.X, bounds.Y + area.Y,
+                                area.X, area.Y, area.Size, CopyPixelOperation.SourceCopy);
+                        return frame;
+                    }
+                    catch
+                    {
+                        frame.Dispose();
+                        throw;
+                    }
+                }
+            }
 
             var desktopWindowHandle = PInvoke.GetDesktopWindow();
             var windowDCHandle = PInvoke.GetWindowDC(desktopWindowHandle);
@@ -41,7 +90,7 @@ namespace D4Companion.Helpers
 
             try
             {
-                bitmap = Image.FromHbitmap(bitmapHandle);
+                return status ? Image.FromHbitmap(bitmapHandle) : null;
             }
             finally
             {
@@ -50,8 +99,6 @@ namespace D4Companion.Helpers
                 PInvoke.DeleteDC(memoryDCHandle);
                 PInvoke.ReleaseDC(desktopWindowHandle, windowDCHandle);
             }
-
-            return bitmap;
         }
 
         public Bitmap? GetScreenCaptureArea(HWND windowHandle, float roiLeft, float roiTop, float roiWidth, float roiHeight)

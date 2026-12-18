@@ -26,6 +26,9 @@ namespace D4Companion
 
         public App()
         {
+            // Settings, OCR data and templates are relative to the installed app,
+            // even when a launcher supplies a different working directory.
+            System.IO.Directory.SetCurrentDirectory(AppContext.BaseDirectory);
             InitializeComponent();
 
             Services = ConfigureServices();

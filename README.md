@@ -19,6 +19,8 @@
 
 A companion app for Diablo IV to help you find your perfect gear affixes.
 
+[PS5 · Veyra 4K 연동 안내 (한국어)](readme/Veyra.ko.md)
+
 <div align="center">
 <img alt="" title="Ingame overlay" src="./readme/readme-top.png" width="95%"/>
 <img alt="" title="Ingame overlay paragon" src="./readme/readme-top-paragon.png" width="95%"/>
